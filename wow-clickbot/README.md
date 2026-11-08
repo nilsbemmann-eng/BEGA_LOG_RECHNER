@@ -8,6 +8,7 @@ Maus/Tastatur bedienen.
 - `matcher.py` – OpenCV-Template-Matching, mehrskaliert
 - `fishing.py` – Angel-Bot (werfen → Bobber finden → Biss erkennen → Rechtsklick)
 - `clicker.py` – generischer Klicker: „wenn Bild X sichtbar, klicke darauf“
+- `audio.py` – Loopback-Aufnahme + Splash-Erkennung (Pegelanstieg im Frequenzband)
 - `humanize.py` – Zufallsverzögerungen, geschwungene Mausbahnen, Klick-Jitter
 
 > **Hinweis:** Auch ohne Injection verbieten die meisten Server Botting in den Regeln.
@@ -56,7 +57,25 @@ Rund um den Bobber wird ein kleiner Bildausschnitt ca. 30×/s verglichen. Die er
 messen das Grundrauschen (Wellen, Wippen). Ein Biss (Eintauchen + Spritzer) erzeugt einen
 plötzlichen Sprung der Pixeländerung → Klick. Zusätzlich gilt „Bobber verschwindet“ als Biss.
 Zu viele Fehlklicks → `motion_factor` erhöhen; Bisse werden verpasst → senken.
-Ein Ton-basiertes Verfahren (Splash-Sound) wäre robuster bei Wetter/Partikeln – ist noch nicht eingebaut.
+
+### Sound-Erkennung (optional, robuster bei Wetter/Partikeln)
+
+Mit `use_sound: true` hört der Bot per WASAPI-Loopback den Systemton mit (Windows,
+`pip install soundcard`). Pro ~21-ms-Block wird der Pegel im Band `sound_band`
+(Standard 800–6000 Hz) berechnet. Der Splash beim Biss ist ein plötzlicher Anstieg um
+`sound_rise_db` über dem Grundpegel, den der Bot nach dem Wurf selbst misst
+(der Wurf-Platscher wird bewusst verworfen). Sound und Bildänderung wirken per ODER:
+Wer nur Sound will, setzt `use_motion: false` und `use_template_loss: false`.
+
+Einrichten:
+
+1. In WoW Soundeffekte laut, Musik und Ambiente aus oder leise. Andere Programme
+   (Discord, Browser) stumm, denn es wird *alles* mitgehört, was auf dem Gerät ausgegeben wird.
+2. `python -m clickbot audio-devices` – zeigt die Ausgabegeräte; bei Bedarf Namensteil in `audio_device`.
+3. `python -m clickbot audio-test` – Wurf machen und zuschauen: Das Tool zeigt Live-Pegel,
+   Schwelle und markiert `<<< BISS`. Kommt beim echten Biss keine Markierung, `sound_rise_db`
+   senken (z. B. 6) oder `sound_band` anpassen. Löst es ohne Biss aus, `sound_rise_db` oder
+   `sound_min_db` erhöhen.
 
 ## Generischer Klicker
 

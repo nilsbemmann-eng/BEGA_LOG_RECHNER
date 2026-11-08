@@ -18,6 +18,12 @@ fishing:
   bite_timeout: 25
   motion_factor: 4.0                 # niedriger = empfindlicher
   motion_min_delta: 6.0
+  use_sound: false                   # true = zusaetzlich Splash-Sound (siehe README)
+  # audio_device: "Speakers"         # Namensteil, sonst Standardgeraet
+  # sound_band: [800, 6000]
+  # sound_rise_db: 10                # niedriger = empfindlicher
+  # sound_min_db: -50
+  # use_motion: false                # nur Sound? dann auch use_template_loss: false
   loot_button: right                 # Rechtsklick auf Bobber
   loot_shift: false                  # true = Shift+Rechtsklick (Auto-Loot erzwingen)
   max_casts: 500

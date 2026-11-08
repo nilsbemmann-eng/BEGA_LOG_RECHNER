@@ -59,6 +59,13 @@ class Fishing:
     motion_frames: int = 2                # so viele Frames hintereinander
     use_template_loss: bool = True        # Bobber verschwindet = Biss
     loss_frames: int = 4
+    # Sound-Erkennung (Splash) per WASAPI-Loopback; wirkt zusaetzlich (ODER-Verknuepfung)
+    use_sound: bool = False
+    audio_device: Optional[str] = None    # Namensteil des Ausgabegeraets; None = Standard
+    sound_band: list[float] = field(default_factory=lambda: [800.0, 6000.0])
+    sound_rise_db: float = 10.0           # dB ueber Grundpegel
+    sound_min_db: float = -50.0           # absolute Mindestlautstaerke (dBFS)
+    sound_frames: int = 2                 # Bloecke (~21 ms) in Folge
     # Looten
     loot_button: str = "right"
     loot_shift: bool = False
