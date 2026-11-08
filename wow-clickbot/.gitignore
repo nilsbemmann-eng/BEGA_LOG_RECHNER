@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+config.yaml
+debug_match.png
+templates/*.png
+!templates/.gitkeep
+.pytest_cache/
