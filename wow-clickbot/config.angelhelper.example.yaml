@@ -4,6 +4,7 @@ mode: fishing
 
 general:
   backend: pyautogui     # bei Problemen: pydirectinput
+  window_title: "World of Warcraft"   # Fenstertitel; wird auch zum Finden des WoW-Prozesses genutzt
   pause_key: "<f9>"
   stop_key: "<f10>"
   # max_minutes: 120
@@ -13,6 +14,10 @@ fishing:
   cast_key: "space"            # Auswurf
   loot_action: key             # Einholen per Taste statt Rechtsklick
   loot_key: "space"
+
+  # Ton nur vom WoW-Prozess (Windows 10 2004+/11): Discord, Browser, Musik stoeren nicht.
+  audio_source: process        # "system" = ganzer Systemton (Rueckfall)
+  # audio_process: Wow.exe     # Programmname, falls der Fenstertitel nicht passt (python -m clickbot audio-procs)
 
   # Biss-Erkennung nur per Ton. Empfohlen: aufgenommenes Splash-Muster
   use_pattern: true            # python -m clickbot record-splash

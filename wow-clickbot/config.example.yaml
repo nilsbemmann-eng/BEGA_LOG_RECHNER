@@ -18,6 +18,7 @@ fishing:
   bite_timeout: 25
   motion_factor: 4.0                 # niedriger = empfindlicher
   motion_min_delta: 6.0
+  # audio_source: process             # nur Ton des WoW-Prozesses statt ganzer Systemton (audio_process / window_title)
   use_sound: false                   # true = zusaetzlich Splash-Sound (siehe README)
   # audio_device: "Speakers"         # Namensteil, sonst Standardgeraet
   # sound_band: [800, 6000]

@@ -6,6 +6,9 @@ mitgehoert, daher Musik/Ambiente im Spiel leise und Soundeffekte laut stellen.
 """
 from __future__ import annotations
 
+import csv
+import subprocess
+import sys
 import threading
 import time
 import wave
@@ -311,8 +314,10 @@ def find_event(levels: list[float], skip_blocks: int = 0) -> tuple[int, int, flo
     return onset, peak, float(lv[peak] - med)
 
 
-def record_loopback(device: Optional[str], seconds: float, samplerate: int = 48000) -> np.ndarray:
-    src = LoopbackSource(device, samplerate)
+def record_loopback(device: Optional[str], seconds: float, samplerate: int = 48000,
+                    factory: Optional[Callable[[], AudioSource]] = None) -> np.ndarray:
+    src = factory() if factory else LoopbackSource(device, samplerate)
+    samplerate = src.samplerate
     try:
         chunks = [src.read() for _ in range(int(seconds * samplerate / FRAME))]
     finally:
@@ -323,13 +328,14 @@ def record_loopback(device: Optional[str], seconds: float, samplerate: int = 480
 def record_splash(device: Optional[str], band: tuple[float, float], out: str, seconds: float = 30,
                   skip: float = 6.0, pre: float = 0.05, length: float = 0.5, samplerate: int = 48000,
                   keep_raw: bool = True, pattern_band: tuple[float, float] = (300.0, 10000.0),
-                  n_bands: int = 20, fraction: float = 0.7) -> None:
+                  n_bands: int = 20, fraction: float = 0.7,
+                  factory: Optional[Callable[[], AudioSource]] = None) -> None:
     """Nimmt auf, waehrend du angelst, und schneidet das lauteste Ereignis nach ``skip`` s aus."""
     print(f"Aufnahme startet in 3 s und dauert {seconds:.0f} s. Dann sofort die Angel auswerfen und auf den "
           f"Biss warten (NICHT looten/klicken, Wurf-Platscher in den ersten {skip:.0f} s wird ignoriert).")
     time.sleep(3)
     print("REC ...")
-    audio = record_loopback(device, seconds, samplerate)
+    audio = record_loopback(device, seconds, samplerate, factory)
     print("fertig.")
     mono = audio.mean(axis=1) if audio.ndim > 1 else audio
     if keep_raw:
@@ -364,9 +370,10 @@ def record_splash(device: Optional[str], band: tuple[float, float], out: str, se
 
 def pattern_meter(device: Optional[str], band: tuple[float, float], pattern: SplashPattern,
                   threshold: float, min_db: float, seconds: float, samplerate: int = 48000,
-                  rel_db: float = 25.0) -> None:
+                  rel_db: float = 25.0,
+                  factory: Optional[Callable[[], AudioSource]] = None) -> None:
     """Live-Anzeige der Korrelation zum Einstellen von pattern_threshold/pattern_min_db."""
-    mon = make_loopback_monitor(device, band, pattern.edges, samplerate)
+    mon = make_loopback_monitor(device, band, pattern.edges, samplerate, factory)
     mon.start()
     m = SplashMatcher(pattern, threshold, min_db, rel_db)
     end, best, beat = time.monotonic() + seconds, 0.0, time.monotonic()
@@ -441,6 +448,141 @@ def list_output_devices() -> list[str]:
     return [s.name for s in sc.all_speakers()]
 
 
+def find_pids_by_name(exe: str, runner: Callable[..., "subprocess.CompletedProcess"] = subprocess.run
+                      ) -> list[int]:
+    """PIDs laufender Prozesse mit dem Programmnamen ``exe`` (Windows: tasklist)."""
+    r = runner(["tasklist", "/FI", f"IMAGENAME eq {exe}", "/FO", "CSV", "/NH"],
+               capture_output=True, text=True, check=False)
+    pids = []
+    for row in csv.reader((r.stdout or "").splitlines()):
+        if len(row) >= 2 and row[0].lower() == exe.lower() and row[1].isdigit():
+            pids.append(int(row[1]))
+    return pids
+
+
+class ProcessSource:
+    """Ton NUR eines Prozesses (z.B. WoW) per WASAPI-Prozess-Loopback ueber ``proc-tap``.
+
+    Windows 10 ab Version 2004 / Windows 11. Andere Programme (Discord, Browser, Musik)
+    stoeren nicht. Liefert die Daten blockweise wie ``LoopbackSource``; bei Stille des
+    Prozesses (keine Daten) werden Stille-Bloecke im Echtzeit-Takt erzeugt, damit die
+    Zeitachse fuer die Mustererkennung stimmt.
+    """
+
+    SILENCE_AFTER = 0.15  # s ohne Daten -> Stille-Bloecke
+
+    def __init__(self, pid: int, block: int = FRAME, tap_factory: Optional[Callable] = None):
+        if tap_factory is None:
+            try:
+                from proctap import ProcTap as tap_factory  # type: ignore
+            except ImportError as e:
+                raise RuntimeError("Paket 'proc-tap' fehlt: pip install proc-tap "
+                                   "(nur Windows 10 2004+/11)") from e
+        self.pid, self._block = pid, block
+        self.samplerate, self._ch, self._int16 = 48000, 2, False
+        self._chunks: deque[np.ndarray] = deque()
+        self._n = 0
+        self._cond = threading.Condition()
+        self._tap = tap_factory(pid, on_data=self._on_data)
+        try:  # Format laut Doku: float32, 48 kHz, stereo - abfragen, falls abweichend
+            fmt = self._tap.get_format() or {}
+            self.samplerate = int(fmt.get("sample_rate", fmt.get("samplerate", self.samplerate)))
+            self._ch = int(fmt.get("channels", self._ch))
+            self._int16 = "int16" in str(fmt.get("format", fmt.get("sample_format", ""))).lower() or \
+                int(fmt.get("bits_per_sample", 32)) == 16
+        except Exception:
+            pass
+        self._last_data = time.monotonic()
+        self._next = time.monotonic()
+        try:
+            self._tap.start()
+        except Exception as e:
+            raise RuntimeError(f"Prozess-Audio (PID {pid}) konnte nicht gestartet werden: {e}") from e
+
+    def _on_data(self, pcm: bytes, frames: Optional[int] = None) -> None:
+        item = 2 if self._int16 else 4
+        usable = len(pcm) // (item * self._ch) * item * self._ch
+        if usable <= 0:
+            return
+        a = np.frombuffer(pcm[:usable], dtype=np.int16 if self._int16 else np.float32)
+        a = a.reshape(-1, self._ch).astype(np.float32)
+        if self._int16:
+            a /= 32768.0
+        with self._cond:
+            self._chunks.append(a)
+            self._n += len(a)
+            self._last_data = time.monotonic()
+            self._cond.notify_all()
+
+    def _take(self, n: int) -> np.ndarray:
+        parts, need = [], n
+        while need > 0:
+            c = self._chunks.popleft()
+            if len(c) > need:
+                self._chunks.appendleft(c[need:])
+                c = c[:need]
+            parts.append(c)
+            need -= len(c)
+        self._n -= n
+        return np.concatenate(parts, axis=0)
+
+    def read(self) -> np.ndarray:
+        period = self._block / self.samplerate
+        with self._cond:
+            while self._n < self._block:
+                if time.monotonic() - self._last_data > self.SILENCE_AFTER:
+                    break
+                self._cond.wait(0.02)
+            if self._n >= self._block:
+                self._next = time.monotonic()
+                return self._take(self._block)
+        # Prozess ist still: Stille im Echtzeit-Takt liefern
+        self._next += period
+        delay = self._next - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        else:
+            self._next = time.monotonic()
+        return np.zeros((self._block, self._ch), dtype=np.float32)
+
+    def close(self) -> None:
+        for fn in ("stop", "close"):
+            try:
+                getattr(self._tap, fn)()
+            except Exception:
+                pass
+
+
+def resolve_pid(process: Optional[str], window_title: Optional[str]) -> int:
+    """PID aus Programmname (``process``) oder Fenstertitel; sonst klare Fehlermeldung."""
+    from .screen import window_pid
+
+    pid = None
+    if process:
+        pids = find_pids_by_name(process)
+        pid = pids[0] if pids else None
+    if pid is None and window_title:
+        pid = window_pid(window_title)
+    if pid is None:
+        raise RuntimeError(
+            "WoW-Prozess nicht gefunden (audio_source: process). Spiel starten und "
+            "audio_process (z.B. Wow.exe) bzw. general.window_title pruefen - "
+            "`python -m clickbot audio-procs` zeigt die Fenster. "
+            "Alternativ audio_source: system (ganzer Systemton).")
+    return pid
+
+
+def make_source_factory(kind: str = "system", device: Optional[str] = None, samplerate: int = 48000,
+                        process: Optional[str] = None, window_title: Optional[str] = None
+                        ) -> Callable[[], AudioSource]:
+    """Fabrik fuer die Audioquelle: ``system`` (ganzer Ton) oder ``process`` (nur WoW)."""
+    if kind == "system":
+        return lambda: LoopbackSource(device, samplerate)
+    if kind == "process":
+        return lambda: ProcessSource(resolve_pid(process, window_title))
+    raise ValueError("audio_source muss 'system' oder 'process' sein")
+
+
 class AudioMonitor:
     """Hintergrund-Thread: liest Bloecke, speichert deren Band-Pegel (dB).
 
@@ -513,15 +655,17 @@ class AudioMonitor:
 
 def make_loopback_monitor(device: Optional[str], band: tuple[float, float],
                           feature_edges: Optional[np.ndarray] = None,
-                          samplerate: int = 48000) -> AudioMonitor:
-    return AudioMonitor(lambda: LoopbackSource(device, samplerate), band,
+                          samplerate: int = 48000,
+                          factory: Optional[Callable[[], AudioSource]] = None) -> AudioMonitor:
+    return AudioMonitor(factory or (lambda: LoopbackSource(device, samplerate)), band,
                         feature_edges=feature_edges)
 
 
 def live_meter(device: Optional[str], band: tuple[float, float], rise_db: float, min_db: float,
-               seconds: float, frames: int = 2) -> None:
+               seconds: float, frames: int = 2,
+               factory: Optional[Callable[[], AudioSource]] = None) -> None:
     """Konsolen-Pegelanzeige zum Einstellen von rise_db/min_db/band."""
-    mon = make_loopback_monitor(device, band)
+    mon = make_loopback_monitor(device, band, factory=factory)
     mon.start()
     det = SoundBiteDetector(rise_db, min_db, frames)
     end = time.monotonic() + seconds

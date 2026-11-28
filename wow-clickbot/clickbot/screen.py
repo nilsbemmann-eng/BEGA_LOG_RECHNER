@@ -51,6 +51,40 @@ def window_rect(title_part: str) -> Optional[Region]:
     return (pt.x, pt.y, rc.right - rc.left, rc.bottom - rc.top)
 
 
+def list_windows() -> list[tuple[int, str]]:
+    """Sichtbare Fenster mit Titel: [(pid, titel)] (nur Windows, sonst leer)."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    out: list[tuple[int, str]] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                pid = wintypes.DWORD(0)
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                out.append((int(pid.value), buf.value))
+        return True
+
+    user32.EnumWindows(cb, 0)
+    return out
+
+
+def window_pid(title_part: str) -> Optional[int]:
+    """PID des Prozesses, dem das erste Fenster mit ``title_part`` im Titel gehoert."""
+    for pid, title in list_windows():
+        if title_part.lower() in title.lower():
+            return pid
+    return None
+
+
 class MssScreen:
     """Capture via ``mss``. Region = festes Rechteck, Fenstertitel oder Monitor."""
 

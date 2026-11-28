@@ -154,6 +154,21 @@ leiser Splash wird nicht erkannt → Wert erhöhen; unabhängig von deiner Lauts
 70 % des Musters gehört wurden; kleiner = schneller, aber weniger sicher). Das Muster ist in WoW
 meist immer dasselbe Sample, deshalb funktioniert es ohne Anpassung auch bei wechselnder Lautstärke.
 
+### Nur den Ton von WoW hören (`audio_source: process`)
+
+Standardmäßig hört der Bot den **gesamten Systemton** (`audio_source: system`). Mit
+`audio_source: process` greift er nur den Ton des WoW-Prozesses ab (Windows 10 ab Version 2004 oder
+Windows 11, Paket `proc-tap`, keine Adminrechte nötig). Discord, Browser und Musik anderer
+Programme stören dann nicht mehr, und du musst nichts stummschalten.
+
+- Der Prozess wird über `fishing.audio_process` (Programmname, z. B. `Wow.exe`) gefunden, sonst über
+  `general.window_title` (Fenstertitel). `python -m clickbot audio-procs` listet passende Fenster mit PID.
+- WoW muss laufen, bevor der Bot startet. Sonst bricht er mit einer klaren Meldung ab (kein stiller
+  Rückfall auf den Systemton).
+- Wichtig: Nach dem Umstellen das Muster **neu aufnehmen** (`record-splash`), weil die Aufnahme jetzt
+  nur den WoW-Ton enthält. `audio-test` und `pattern-test` nutzen dieselbe Quelle.
+- Schweigt WoW (kein Ton), liefert die Quelle Stille im Takt weiter, die Zeitachse bleibt korrekt.
+
 ### Splash wird nicht erkannt – Checkliste
 
 1. `python -m clickbot pattern-test --wav sounds/splash.raw.wav` (im Menü Punkt 3) ausführen und den
@@ -165,7 +180,8 @@ meist immer dasselbe Sample, deshalb funktioniert es ohne Anpassung auch bei wec
 3. `python -m clickbot pattern-test` (live) zeigen, ob beim echten Biss überhaupt Scores über 0.4
    erscheinen. Bleibt es dort immer niedrig, aber die Aufnahme ist ok, stimmt das Audiogerät nicht:
    `audio-devices` / `audio_device` und `audio-test` prüfen.
-4. Splash kommt mit anderem Sample/Wetter (z. B. Regen): Muster bei normalen Bedingungen neu aufnehmen.
+4. Stören andere Programme: `audio_source: process` einstellen (siehe oben) und Muster neu aufnehmen.
+5. Splash kommt mit anderem Sample/Wetter (z. B. Regen): Muster bei normalen Bedingungen neu aufnehmen.
 
 ## Generischer Klicker
 

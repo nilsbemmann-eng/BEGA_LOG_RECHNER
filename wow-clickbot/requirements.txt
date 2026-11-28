@@ -4,7 +4,8 @@ mss>=9.0
 pyautogui>=0.9.54
 pynput>=1.7.6
 PyYAML>=6.0
-soundcard>=0.4.4   # nur fuer use_sound (WASAPI-Loopback)
+soundcard>=0.4.4   # Systemton-Loopback (audio_source: system)
+proc-tap>=1.0; sys_platform == "win32"   # nur Ton des WoW-Prozesses (audio_source: process)
 # optional, falls pyautogui im Spiel nicht ankommt (backend: pydirectinput):
 # pydirectinput>=1.0.4
 # dev:

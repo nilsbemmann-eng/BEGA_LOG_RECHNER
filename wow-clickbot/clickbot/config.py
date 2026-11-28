@@ -68,6 +68,9 @@ class Fishing:
     sound_min_db: float = -50.0           # absolute Mindestlautstaerke (dBFS)
     sound_frames: int = 2                 # Bloecke (~21 ms) in Folge
     audio_samplerate: int = 48000
+    audio_source: str = "system"          # "system" = ganzer Systemton, "process" = nur der WoW-Prozess
+    audio_process: Optional[str] = None   # Programmname fuer audio_source: process, z.B. "Wow.exe"
+                                          # (sonst wird general.window_title verwendet)
     # Mustererkennung: aufgenommenen Splash wiedererkennen (siehe `record-splash`)
     use_pattern: bool = False
     pattern_file: str = "sounds/splash.wav"

@@ -3,11 +3,11 @@
   Aufruf:  .\start.ps1            (Menue)
            .\start.ps1 run        (Bot direkt starten)
            .\start.ps1 record     (Splash-Muster aufnehmen)
-  Aktionen: menu | run | record | check | test | audio | install
+  Aktionen: menu | run | record | check | test | audio | procs | install
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("menu", "run", "record", "check", "test", "audio", "install")]
+    [ValidateSet("menu", "run", "record", "check", "test", "audio", "procs", "install")]
     [string]$Action = "menu",
     [string]$Config = "config.yaml"
 )
@@ -106,6 +106,7 @@ function Show-Menu {
         Write-Host " 4  Muster live testen (Scores)"
         Write-Host " 5  Audio-Pegel live anzeigen"
         Write-Host " 6  Pakete neu installieren / aktualisieren"
+        Write-Host " 7  WoW-Fenster/Prozess anzeigen (fuer audio_source: process)"
         Write-Host " 0  Beenden"
         $c = Read-Host "Auswahl"
         switch ($c) {
@@ -115,6 +116,7 @@ function Show-Menu {
             "4" { Ensure-Config; Invoke-Bot @("pattern-test") }
             "5" { Ensure-Config; Invoke-Bot @("audio-test") }
             "6" { Ensure-Env -Force }
+            "7" { Ensure-Config; Invoke-Bot @("audio-procs") }
             "0" { return }
             default { Write-Host "Ungueltige Auswahl." -ForegroundColor Red }
         }
@@ -130,6 +132,7 @@ try {
         "check"   { Ensure-Config; Invoke-Bot @("pattern-test", "--wav", "sounds/splash.raw.wav") }
         "test"    { Ensure-Config; Invoke-Bot @("pattern-test") }
         "audio"   { Ensure-Config; Invoke-Bot @("audio-test") }
+        "procs"   { Ensure-Config; Invoke-Bot @("audio-procs") }
         "install" { Write-Host "Installation fertig." -ForegroundColor Green }
     }
 }

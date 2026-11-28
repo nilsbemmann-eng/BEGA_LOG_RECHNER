@@ -8,7 +8,22 @@ from pathlib import Path
 from .config import load_config
 
 
+def _factory(cfg):
+    from .audio import make_source_factory
+    f = cfg.fishing
+    return make_source_factory(f.audio_source, f.audio_device, f.audio_samplerate, f.audio_process,
+                               cfg.general.window_title)
+
+
 def main(argv=None) -> int:
+    try:
+        return _main(argv)
+    except RuntimeError as e:  # z.B. WoW-Prozess nicht gefunden, proc-tap fehlt
+        print(f"Fehler: {e}", file=sys.stderr)
+        return 2
+
+
+def _main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="clickbot", description="Bildbasierter ClickBot (kein Injecten)")
     p.add_argument("-c", "--config", default="config.yaml")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -32,6 +47,9 @@ def main(argv=None) -> int:
     t.add_argument("--out", default="debug_match.png")
 
     sub.add_parser("audio-devices", help="Ausgabegeraete auflisten (fuer audio_device)")
+
+    ap = sub.add_parser("audio-procs", help="Fenster/Prozesse auflisten (fuer audio_source: process)")
+    ap.add_argument("--all", action="store_true", help="alle sichtbaren Fenster, nicht nur WoW-aehnliche")
 
     m = sub.add_parser("audio-test", help="Live-Pegelanzeige zum Einstellen der Sound-Erkennung")
     m.add_argument("--seconds", type=float, default=60)
@@ -57,17 +75,29 @@ def main(argv=None) -> int:
         from .audio import list_output_devices
         for n in list_output_devices():
             print(n)
+    elif a.cmd == "audio-procs":
+        from .audio import find_pids_by_name
+        from .screen import list_windows
+        wins = list_windows()
+        if not wins:
+            print("Keine Fensterliste verfuegbar (nur unter Windows).")
+        for pid, title in wins:
+            if a.all or any(k in title.lower() for k in ("wow", "warcraft", "forever")):
+                print(f"PID {pid:>6}  {title}")
+        if cfg.fishing.audio_process:
+            print(f"audio_process '{cfg.fishing.audio_process}': PIDs {find_pids_by_name(cfg.fishing.audio_process)}")
+        print(f"audio_source = {cfg.fishing.audio_source}")
     elif a.cmd == "audio-test":
         from .audio import live_meter
         f = cfg.fishing
         live_meter(f.audio_device, tuple(f.sound_band), f.sound_rise_db, f.sound_min_db,
-                   a.seconds, f.sound_frames)
+                   a.seconds, f.sound_frames, factory=_factory(cfg))
     elif a.cmd == "record-splash":
         from .audio import record_splash
         f = cfg.fishing
         record_splash(f.audio_device, tuple(f.sound_band), a.out or f.pattern_file, a.seconds, a.skip,
                       a.pre, a.length, f.audio_samplerate, pattern_band=tuple(f.pattern_band),
-                      n_bands=f.pattern_bands, fraction=f.pattern_fraction)
+                      n_bands=f.pattern_bands, fraction=f.pattern_fraction, factory=_factory(cfg))
     elif a.cmd == "pattern-test":
         from .audio import SplashPattern, diagnose_wav, pattern_meter
         f = cfg.fishing
@@ -79,7 +109,8 @@ def main(argv=None) -> int:
                                 f.pattern_rel_db), sep="\n")
         else:
             pattern_meter(f.audio_device, tuple(f.sound_band), pat, f.pattern_threshold,
-                          f.pattern_min_db, a.seconds, f.audio_samplerate, f.pattern_rel_db)
+                          f.pattern_min_db, a.seconds, f.audio_samplerate, f.pattern_rel_db,
+                          factory=_factory(cfg))
     elif a.cmd == "crop":
         from .tools import crop
         crop(a.src, a.out)
@@ -112,7 +143,8 @@ def main(argv=None) -> int:
                                                  level_band=tuple(f.sound_band))
                 print(f"[bot] Splash-Muster geladen ({pattern.frames} Bloecke)")
             audio = make_loopback_monitor(f.audio_device, tuple(f.sound_band),
-                                          pattern.edges if pattern else None, f.audio_samplerate)
+                                          pattern.edges if pattern else None, f.audio_samplerate,
+                                          factory=_factory(cfg))
             audio.start()
             print("[bot] Sound-Erkennung aktiv")
         print(f"Start in {a.delay:.0f}s (Modus: {cfg.mode}) - wechsle ins Spiel!")
