@@ -118,8 +118,10 @@ Einrichten:
 Statt nur „irgendwas wird laut“ erkennt der Bot **deinen eigenen aufgenommenen Splash** wieder.
 Aus der Aufnahme wird ein Spektrogramm (Pegel je Frequenzband über die Zeit) gebildet. Live wird
 das jeweils letzte Fenster per Korrelation damit verglichen. Das ist lautstärkeunabhängig und
-berücksichtigt Klangfarbe *und* zeitlichen Verlauf, daher lösen Musik, Stimmen, Kampfgeräusche
-oder Dauerrauschen nicht aus (im Test: Treffer 0,86–0,99, andere Geräusche ≤ 0,47).
+berücksichtigt Klangfarbe *und* zeitlichen Verlauf. Die Korrelation ist **gewichtet**: Laute
+Zellen des Splashs zählen stark, leise (wo Musik oder Umgebung dominieren) kaum. Dadurch bleibt
+der Splash auch vor Musik und Rauschen erkennbar (Test: Score 0,84–0,94 mit Musik/Rauschen,
+andere Geräusche bleiben deutlich darunter).
 
 1. Soundeffekte laut, Musik/Ambiente aus, andere Programme stumm.
 2. Muster aufnehmen. Der Befehl startet nach 3 s, dann sofort die Angel auswerfen und auf den
@@ -131,7 +133,10 @@ oder Dauerrauschen nicht aus (im Test: Treffer 0,86–0,99, andere Geräusche �
    lauteste Ereignis aus, speichert es als `sounds/splash.wav` (siehe `pattern_file`) und die
    komplette Aufnahme als `sounds/splash.raw.wav`. Kommt die Warnung „hebt sich kaum ab“, noch
    einmal leiser Umgebung aufnehmen.
-3. Gegen die Rohaufnahme prüfen (kein Spiel nötig) – der Biss muss als Treffer erscheinen:
+   Am Ende gibt `record-splash` einen **Selbsttest** mit Empfehlung für `pattern_threshold` aus.
+3. Gegen die Rohaufnahme prüfen (kein Spiel nötig). Das ist zugleich die **Diagnose**: Der Bericht
+   zeigt die besten Stellen mit Score und Pegel und sagt, ob es am Score (`pattern_threshold`)
+   oder am Pegel-Tor (`pattern_rel_db`) scheitert, samt Vorschlag für den Wert:
    ```bash
    python -m clickbot pattern-test --wav sounds/splash.raw.wav
    ```
@@ -142,10 +147,25 @@ oder Dauerrauschen nicht aus (im Test: Treffer 0,86–0,99, andere Geräusche �
 5. In der Config `use_pattern: true` setzen. Muster, Sound-Schwelle und Bildänderung wirken per ODER;
    für „nur Muster“ `use_motion`, `use_template_loss` und `use_sound` auf `false`.
 
-Einstellungen: `pattern_threshold` (Standard 0.8; Fehlklicks → höher, verpasste Bisse → niedriger),
-`pattern_min_db` (Mindestlautstärke), `pattern_fraction` (0.7 = Bot reagiert schon, wenn die ersten
+Einstellungen: `pattern_threshold` (Standard 0.75; Fehlklicks → höher, verpasste Bisse → niedriger),
+`pattern_rel_db` (Pegel-Tor: das Fenster muss mindestens *Muster-Peak minus X dB* laut sein, Standard 25;
+leiser Splash wird nicht erkannt → Wert erhöhen; unabhängig von deiner Lautstärkeeinstellung),
+`pattern_min_db` (absolute Untergrenze gegen digitale Stille, Standard −70), `pattern_fraction` (0.7 = Bot reagiert schon, wenn die ersten
 70 % des Musters gehört wurden; kleiner = schneller, aber weniger sicher). Das Muster ist in WoW
 meist immer dasselbe Sample, deshalb funktioniert es ohne Anpassung auch bei wechselnder Lautstärke.
+
+### Splash wird nicht erkannt – Checkliste
+
+1. `python -m clickbot pattern-test --wav sounds/splash.raw.wav` (im Menü Punkt 3) ausführen und den
+   Bericht lesen: „Score zu niedrig“ → `pattern_threshold` senken (Wert aus dem Bericht);
+   „unter dem Tor“ → `pattern_rel_db` erhöhen.
+2. Findet schon die eigene Rohaufnahme das Muster nicht: Wurde das richtige Ereignis ausgeschnitten?
+   (`record-splash` zeigt den Zeitpunkt.) Falls nicht, neu aufnehmen, nicht looten, und im Spiel
+   Musik leiser stellen.
+3. `python -m clickbot pattern-test` (live) zeigen, ob beim echten Biss überhaupt Scores über 0.4
+   erscheinen. Bleibt es dort immer niedrig, aber die Aufnahme ist ok, stimmt das Audiogerät nicht:
+   `audio-devices` / `audio_device` und `audio-test` prüfen.
+4. Splash kommt mit anderem Sample/Wetter (z. B. Regen): Muster bei normalen Bedingungen neu aufnehmen.
 
 ## Generischer Klicker
 

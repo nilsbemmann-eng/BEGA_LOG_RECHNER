@@ -135,7 +135,8 @@ class FishingBot:
             if c.use_sound:
                 snd = SoundBiteDetector(c.sound_rise_db, c.sound_min_db, c.sound_frames)
             if c.use_pattern and self.pattern:
-                pat = SplashMatcher(self.pattern, c.pattern_threshold, c.pattern_min_db)
+                pat = SplashMatcher(self.pattern, c.pattern_threshold, c.pattern_min_db,
+                                    c.pattern_rel_db)
         lost = 0
         end = time.monotonic() + c.bite_timeout
         while time.monotonic() < end and not self.ctrl.stopped:

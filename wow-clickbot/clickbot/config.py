@@ -71,8 +71,9 @@ class Fishing:
     # Mustererkennung: aufgenommenen Splash wiedererkennen (siehe `record-splash`)
     use_pattern: bool = False
     pattern_file: str = "sounds/splash.wav"
-    pattern_threshold: float = 0.8        # Korrelation 0..1; hoeher = strenger
-    pattern_min_db: float = -45.0         # Fenster muss mind. so laut sein
+    pattern_threshold: float = 0.75       # gewichtete Korrelation 0..1; hoeher = strenger (record-splash empfiehlt einen Wert)
+    pattern_min_db: float = -70.0         # absolute Untergrenze (nur gegen digitale Stille)
+    pattern_rel_db: float = 25.0          # Fenster muss mind. (Muster-Peak - X) dB laut sein
     pattern_band: list[float] = field(default_factory=lambda: [300.0, 10000.0])
     pattern_bands: int = 20
     pattern_fraction: float = 0.7         # nur den Anfang des Musters nutzen = schnellere Reaktion

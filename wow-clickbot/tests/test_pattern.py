@@ -3,7 +3,8 @@ import numpy as np
 import pytest
 
 from clickbot.audio import (FRAME, AudioMonitor, SplashMatcher, SplashPattern, band_level_db,
-                            band_energies_db, find_event, read_wav, scan_wav, write_wav)
+                            band_energies_db, diagnose_wav, find_event, read_wav, recommend_threshold,
+                            scan_wav, write_wav)
 from clickbot.config import Fishing, General, load_config
 from clickbot.fishing import FishingBot
 from clickbot.hotkeys import Control
@@ -207,7 +208,75 @@ def test_record_splash_end_to_end(tmp_path, monkeypatch, capsys):
     assert out.exists() and (tmp_path / "sounds" / "splash.raw.wav").exists()
     clip, sr = read_wav(out)
     assert 0.5 < len(clip) / sr < 0.6
-    assert "WARNUNG" not in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "WARNUNG" not in printed and "Empfehlung pattern_threshold" in printed
     pat = SplashPattern.from_wav(out, SR, fraction=0.7)
     hits = scan_wav(tmp_path / "sounds" / "splash.raw.wav", pat, BAND, 0.8, -45)
     assert any(11.9 < t < 13.2 for t, _ in hits)
+
+
+# --- Robustheit gegen Musik/Umgebung, relatives Pegel-Tor, Diagnose ---------------------------
+
+def music_bg(sec=4.0, noise=0.003, seed=0):
+    t = _t(sec)
+    m = 0.05 * (np.sin(2 * np.pi * 440 * t) + np.sin(2 * np.pi * 880 * t) + 0.6 * np.sin(2 * np.pi * 1320 * t))
+    return (m + np.random.default_rng(seed).normal(0, noise, len(t))).astype(np.float32)
+
+
+def mixed(sound, bg, gain=0.4, off=2 * SR + 300):
+    a = bg.copy()
+    if sound is not None:
+        a[off:off + len(sound)] += sound * gain
+    return a
+
+
+@pytest.mark.parametrize("noise", [0.003, 0.02])
+def test_detects_splash_over_music_and_noise(pattern, noise):
+    bg = music_bg(noise=noise)
+    best, first = score_stream(pattern, mixed(splash(seed=11), bg), thr=0.75)
+    assert first is not None and best > 0.8, f"score {best:.2f}"
+
+
+@pytest.mark.parametrize("sound", [None, "flat", "tone"])
+def test_music_alone_or_other_sound_over_music_rejected(pattern, sound):
+    snd = {None: None, "flat": flat_burst(), "tone": steady_tone()}[sound]
+    best, first = score_stream(pattern, mixed(snd, music_bg(noise=0.02)), thr=0.75)
+    assert first is None, f"score {best:.2f}"
+
+
+def test_relative_gate_depends_on_pattern_peak(pattern):
+    quiet = mixed(splash(seed=11), np.random.default_rng(1).normal(0, 1e-5, 4 * SR).astype(np.float32),
+                  gain=0.03)
+    blocked = SplashMatcher(pattern, 0.75, -70.0, rel_db=10.0)
+    allowed = SplashMatcher(pattern, 0.75, -70.0, rel_db=40.0)
+    assert blocked.gate_db == pytest.approx(pattern.peak_db - 10)
+
+    def run(m):
+        hit = False
+        for i in range(len(quiet) // FRAME):
+            b = quiet[i * FRAME:(i + 1) * FRAME]
+            hit |= bool(m.update(band_level_db(b, SR, *BAND), band_energies_db(b, SR, pattern.edges)))
+        return hit, m.last_score
+
+    assert run(blocked)[0] is False
+    assert run(allowed)[0] is True
+
+
+def test_diagnose_reports_ok_low_score_and_gate(tmp_path, pattern):
+    bg = music_bg(noise=0.01)
+    write_wav(tmp_path / "ok.wav", mixed(splash(seed=11), bg), SR)
+    ok = "\n".join(diagnose_wav(tmp_path / "ok.wav", pattern, BAND, 0.75, -70.0, 25.0))
+    assert "TREFFER" in ok and "OK: das Muster wird erkannt" in ok
+
+    strict = "\n".join(diagnose_wav(tmp_path / "ok.wav", pattern, BAND, 0.999, -70.0, 25.0))
+    assert "Bestes Match nur" in strict and "pattern_threshold" in strict
+
+    write_wav(tmp_path / "quiet.wav", mixed(splash(seed=11), np.zeros(4 * SR, np.float32) + 1e-5, gain=0.03), SR)
+    gated = "\n".join(diagnose_wav(tmp_path / "quiet.wav", pattern, BAND, 0.75, -70.0, 10.0))
+    assert "pattern_rel_db" in gated and "unter dem Tor" in gated
+
+
+def test_recommend_threshold_bounds():
+    assert recommend_threshold(np.array([0.3, 0.45]), 0.98) == 0.6
+    assert recommend_threshold(np.array([0.7]), 0.98) == 0.8     # gedeckelt
+    assert recommend_threshold(np.array([]), 0.9) == 0.55 or 0.55 <= recommend_threshold(np.array([]), 0.9) <= 0.8

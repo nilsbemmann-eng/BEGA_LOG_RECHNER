@@ -121,12 +121,32 @@ def read_wav(path: str | Path, target_sr: Optional[int] = None) -> tuple[np.ndar
     return x, sr
 
 
+DYN_RANGE_DB = 40.0  # alles weiter als das unter dem Maximum ist Grundrauschen -> abschneiden
+
+
+def _clamp(m: np.ndarray) -> np.ndarray:
+    return np.maximum(m, float(m.max()) - DYN_RANGE_DB)
+
+
+def _prep_ref(m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Referenz -> (z-Werte, Gewichte). Gewicht = wie weit die Zelle ueber dem Rauschboden liegt:
+    laute Splash-Zellen zaehlen viel, leise (wo Musik/Umgebung dominiert) kaum."""
+    m = _clamp(m)
+    w = (m - (float(m.max()) - DYN_RANGE_DB)) / DYN_RANGE_DB
+    w = w / max(float(w.sum()), 1e-9)
+    mu = float((w * m).sum())
+    sd = float(np.sqrt((w * (m - mu) ** 2).sum()))
+    return ((m - mu) / sd if sd > 1e-9 else np.zeros_like(m)), w
+
+
 @dataclass
 class SplashPattern:
     """Referenz-Spektrogramm (mehrere Phasenlagen, weil Live-Bloecke nicht zum Onset ausgerichtet sind)."""
-    refs: list[np.ndarray]        # je (T, B), z-normalisiert
+    refs: list[np.ndarray]        # je (T, B), gewichtet z-normalisiert
+    weights: list[np.ndarray]     # je (T, B), Summe 1
     edges: np.ndarray
     samplerate: int
+    peak_db: float = -30.0        # lautester Block des Musters (im sound_band)
 
     @property
     def frames(self) -> int:
@@ -134,7 +154,8 @@ class SplashPattern:
 
     @classmethod
     def from_samples(cls, samples: np.ndarray, samplerate: int, band: tuple[float, float] = (300.0, 10000.0),
-                     n_bands: int = 20, fraction: float = 1.0, phases: int = 4) -> "SplashPattern":
+                     n_bands: int = 20, fraction: float = 1.0, phases: int = 4,
+                     level_band: tuple[float, float] = (800.0, 6000.0)) -> "SplashPattern":
         edges = make_edges(band[0], min(band[1], samplerate / 2 - 1), n_bands)
         raw = []
         for p in range(phases):
@@ -145,7 +166,10 @@ class SplashPattern:
             raw.append(np.stack([band_energies_db(samples[off + i * FRAME: off + (i + 1) * FRAME],
                                                   samplerate, edges) for i in range(n)]))
         t = max(4, int(min(r.shape[0] for r in raw) * fraction))
-        return cls([_znorm(r[:t]) for r in raw], edges, samplerate)
+        prepped = [_prep_ref(r[:t]) for r in raw]
+        peak = max(band_level_db(samples[i * FRAME:(i + 1) * FRAME], samplerate, *level_band)
+                   for i in range(len(samples) // FRAME))
+        return cls([z for z, _ in prepped], [w for _, w in prepped], edges, samplerate, float(peak))
 
     @classmethod
     def from_wav(cls, path: str | Path, samplerate: int = 48000, **kw) -> "SplashPattern":
@@ -153,29 +177,37 @@ class SplashPattern:
         return cls.from_samples(x, sr, **kw)
 
 
-DYN_RANGE_DB = 40.0  # alles weiter als das unter dem Maximum ist Grundrauschen -> abschneiden
-
-
-def _znorm(m: np.ndarray) -> np.ndarray:
-    """Dynamik nach unten begrenzen (Grundrauschen/digitale Stille egal), dann z-normalisieren."""
-    m = np.maximum(m, float(m.max()) - DYN_RANGE_DB)
-    sd = float(m.std())
-    return (m - m.mean()) / sd if sd > 1e-9 else np.zeros_like(m)
+def _score(win: np.ndarray, refs, weights) -> float:
+    """Gewichtete Pearson-Korrelation (Gewichte der Referenz), bestes ueber alle Phasenlagen."""
+    win = _clamp(win)
+    best = -1.0
+    for z, w in zip(refs, weights):
+        mu = float((w * win).sum())
+        sd = float(np.sqrt((w * (win - mu) ** 2).sum()))
+        if sd > 1e-9:
+            best = max(best, float((w * z * (win - mu) / sd).sum()))
+    return best
 
 
 class SplashMatcher:
-    """Vergleicht die letzten T Bloecke per Korrelation mit dem Referenz-Spektrogramm.
+    """Vergleicht die letzten T Bloecke gewichtet per Korrelation mit dem Referenz-Spektrogramm.
 
-    Lautstaerke-unabhaengig (z-Normalisierung), reagiert auf Klangfarbe *und* zeitlichen
-    Verlauf. Zusaetzlich muss das Fenster mindestens ``min_db`` laut sein.
+    Lautstaerke-unabhaengig, reagiert auf Klangfarbe *und* zeitlichen Verlauf und ist robust
+    gegen Musik/Umgebung. Pegel-Tor: das Fenster muss mindestens
+    ``max(min_db, pattern.peak_db - rel_db)`` laut sein.
     """
 
-    def __init__(self, pattern: SplashPattern, threshold: float = 0.8, min_db: float = -45.0):
-        self.p, self.threshold, self.min_db = pattern, threshold, min_db
+    def __init__(self, pattern: SplashPattern, threshold: float = 0.75, min_db: float = -70.0,
+                 rel_db: float = 25.0):
+        self.p, self.threshold, self.min_db, self.rel_db = pattern, threshold, min_db, rel_db
         t = pattern.frames
         self._feats: deque[np.ndarray] = deque(maxlen=t)
         self._levels: deque[float] = deque(maxlen=t)
         self.last_score = 0.0
+
+    @property
+    def gate_db(self) -> float:
+        return max(self.min_db, self.p.peak_db - self.rel_db)
 
     def update(self, level_db: float, feat: np.ndarray) -> bool:
         self._feats.append(feat)
@@ -183,16 +215,15 @@ class SplashMatcher:
         if len(self._feats) < self.p.frames:
             self.last_score = 0.0
             return False
-        win = _znorm(np.stack(self._feats))
-        self.last_score = max(float(np.mean(win * r)) for r in self.p.refs)
-        return self.last_score >= self.threshold and max(self._levels) >= self.min_db
+        self.last_score = _score(np.stack(self._feats), self.p.refs, self.p.weights)
+        return self.last_score >= self.threshold and max(self._levels) >= self.gate_db
 
 
 def scan_wav(path: str | Path, pattern: SplashPattern, band: tuple[float, float],
-             threshold: float, min_db: float) -> list[tuple[float, float]]:
+             threshold: float, min_db: float, rel_db: float = 25.0) -> list[tuple[float, float]]:
     """Offline-Test: (Zeit_s, Score) aller Treffer in einer Aufnahme (je ein Treffer pro Ereignis)."""
     x, sr = read_wav(path, pattern.samplerate)
-    m = SplashMatcher(pattern, threshold, min_db)
+    m = SplashMatcher(pattern, threshold, min_db, rel_db)
     hits, last = [], -10.0
     for i in range(len(x) // FRAME):
         b = x[i * FRAME:(i + 1) * FRAME]
@@ -202,6 +233,68 @@ def scan_wav(path: str | Path, pattern: SplashPattern, band: tuple[float, float]
                 hits.append((t, m.last_score))
                 last = t
     return hits
+
+
+def score_timeline(x: np.ndarray, sr: int, pattern: SplashPattern, band: tuple[float, float]
+                   ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Je Block: (Fenster-Endzeit s, Score, hoechster Pegel im Fenster) - ohne Schwellen/Tor."""
+    n = len(x) // FRAME
+    t_frames = pattern.frames
+    feats = [band_energies_db(x[i * FRAME:(i + 1) * FRAME], sr, pattern.edges) for i in range(n)]
+    levels = np.array([band_level_db(x[i * FRAME:(i + 1) * FRAME], sr, *band) for i in range(n)])
+    times, scores, peaks = [], [], []
+    for i in range(t_frames - 1, n):
+        times.append((i + 1) * FRAME / sr)
+        scores.append(_score(np.stack(feats[i - t_frames + 1:i + 1]), pattern.refs, pattern.weights))
+        peaks.append(float(levels[i - t_frames + 1:i + 1].max()))
+    return np.array(times), np.array(scores), np.array(peaks)
+
+
+def recommend_threshold(scores_elsewhere: np.ndarray, scores_event: float) -> float:
+    """Schwelle klar ueber dem Stoerniveau, aber unter dem Ereignis-Score (mit Reserve fuer echte Bisse)."""
+    noise = float(scores_elsewhere.max()) if len(scores_elsewhere) else 0.4
+    rec = min(max(noise + 0.15, 0.55), 0.8, max(scores_event - 0.1, 0.55))
+    return round(rec, 2)
+
+
+def diagnose_wav(path: str | Path, pattern: SplashPattern, band: tuple[float, float],
+                 threshold: float, min_db: float, rel_db: float = 25.0) -> list[str]:
+    """Textbericht: wo findet das Muster in der Aufnahme was, und warum loest es (nicht) aus?"""
+    x, sr = read_wav(path, pattern.samplerate)
+    times, scores, peaks = score_timeline(x, sr, pattern, band)
+    gate = max(min_db, pattern.peak_db - rel_db)
+    out = [f"Aufnahme {len(x) / sr:.1f} s | Muster {pattern.frames} Bloecke "
+           f"({pattern.frames * FRAME / sr:.2f} s), Muster-Peak {pattern.peak_db:.1f} dB",
+           f"Einstellung: Schwelle {threshold:.2f}, Pegel-Tor {gate:.1f} dB "
+           f"(max(pattern_min_db {min_db:.0f}, Peak - pattern_rel_db {rel_db:.0f}))"]
+    if len(scores) == 0:
+        return out + ["Aufnahme kuerzer als das Muster."]
+    # lokale Maxima im Abstand >= 1 s
+    order = np.argsort(scores)[::-1]
+    picked: list[int] = []
+    for i in order:
+        if all(abs(times[i] - times[j]) >= 1.0 for j in picked):
+            picked.append(int(i))
+        if len(picked) == 4:
+            break
+    out.append("Beste Stellen (Zeit | Score | Fenster-Pegel | Tor):")
+    for i in picked:
+        ok_s, ok_g = scores[i] >= threshold, peaks[i] >= gate
+        tag = "TREFFER" if ok_s and ok_g else ("Score zu niedrig" if not ok_s else
+                                                f"Pegel {gate - peaks[i]:.0f} dB unter dem Tor")
+        out.append(f"  {times[i]:6.1f} s | {scores[i]:5.2f} | {peaks[i]:6.1f} dB | {tag}")
+    best = picked[0]
+    if scores[best] >= threshold and peaks[best] >= gate:
+        out.append("-> OK: das Muster wird erkannt.")
+    elif scores[best] >= threshold:
+        out.append(f"-> Score passt, aber der Pegel ist zu leise fuer das Tor. Setze pattern_rel_db: "
+                   f"{int(np.ceil(pattern.peak_db - peaks[best])) + 5} (und pattern_min_db niedriger als "
+                   f"{peaks[best] - 3:.0f}).")
+    else:
+        out.append(f"-> Bestes Match nur {scores[best]:.2f} < Schwelle {threshold:.2f}. Entweder "
+                   f"pattern_threshold auf ca. {max(0.5, scores[best] - 0.05):.2f} senken, oder das Muster "
+                   "mit weniger Musik/Umgebung neu aufnehmen (record-splash).")
+    return out
 
 
 def find_event(levels: list[float], skip_blocks: int = 0) -> tuple[int, int, float]:
@@ -229,7 +322,8 @@ def record_loopback(device: Optional[str], seconds: float, samplerate: int = 480
 
 def record_splash(device: Optional[str], band: tuple[float, float], out: str, seconds: float = 30,
                   skip: float = 6.0, pre: float = 0.05, length: float = 0.5, samplerate: int = 48000,
-                  keep_raw: bool = True) -> None:
+                  keep_raw: bool = True, pattern_band: tuple[float, float] = (300.0, 10000.0),
+                  n_bands: int = 20, fraction: float = 0.7) -> None:
     """Nimmt auf, waehrend du angelst, und schneidet das lauteste Ereignis nach ``skip`` s aus."""
     print(f"Aufnahme startet in 3 s und dauert {seconds:.0f} s. Dann sofort die Angel auswerfen und auf den "
           f"Biss warten (NICHT looten/klicken, Wurf-Platscher in den ersten {skip:.0f} s wird ignoriert).")
@@ -252,24 +346,41 @@ def record_splash(device: Optional[str], band: tuple[float, float], out: str, se
           f"{snr:.1f} dB ueber Median). Muster gespeichert: {out} ({len(clip) / samplerate:.2f} s)")
     if snr < 12:
         print("WARNUNG: Ereignis hebt sich kaum ab - Musik/Ambiente leiser stellen und erneut aufnehmen.")
+    # Selbsttest: Muster gegen die eigene Aufnahme, ausserhalb des Ereignisses = Stoerniveau
+    try:
+        pat = SplashPattern.from_samples(clip, samplerate, pattern_band, n_bands, fraction, level_band=band)
+        times, scores, _ = score_timeline(mono, samplerate, pat, band)
+        t_ev = onset * FRAME / samplerate
+        near = (times > t_ev) & (times < t_ev + length + 1.0)
+        far = (times > skip + 0.5) & ~((times > t_ev - 1.5) & (times < t_ev + length + 1.5))
+        ev = float(scores[near].max()) if near.any() else 0.0
+        rec = recommend_threshold(scores[far], ev)
+        print(f"Selbsttest: Score am Ereignis {ev:.2f}, hoechster Score sonst "
+              f"{float(scores[far].max()) if far.any() else 0:.2f}  ->  Empfehlung pattern_threshold: {rec}")
+        print(f"Muster-Peak {pat.peak_db:.1f} dB. Tipp: danach `pattern-test --wav` zur Kontrolle.")
+    except ValueError as e:
+        print(f"Selbsttest nicht moeglich: {e}")
 
 
 def pattern_meter(device: Optional[str], band: tuple[float, float], pattern: SplashPattern,
-                  threshold: float, min_db: float, seconds: float, samplerate: int = 48000) -> None:
+                  threshold: float, min_db: float, seconds: float, samplerate: int = 48000,
+                  rel_db: float = 25.0) -> None:
     """Live-Anzeige der Korrelation zum Einstellen von pattern_threshold/pattern_min_db."""
     mon = make_loopback_monitor(device, band, pattern.edges, samplerate)
     mon.start()
-    m = SplashMatcher(pattern, threshold, min_db)
+    m = SplashMatcher(pattern, threshold, min_db, rel_db)
     end, best, beat = time.monotonic() + seconds, 0.0, time.monotonic()
     print(f"Muster: {pattern.frames} Bloecke ({pattern.frames * FRAME / samplerate:.2f} s). "
-          f"Zeige Treffer ab Score 0.4; '<<< BISS' = wuerde ausloesen (Schwelle {threshold}).")
+          f"Zeige Treffer ab Score 0.4; '<<< BISS' = wuerde ausloesen (Schwelle {threshold}, "
+          f"Pegel-Tor {m.gate_db:.1f} dB).")
     try:
         while time.monotonic() < end:
             for fr in mon.drain_frames():
                 hit = m.update(fr.level, fr.feat)
                 best = max(best, m.last_score)
                 if m.last_score >= 0.4 or hit:
-                    print(f"score {m.last_score:5.2f}  pegel {fr.level:6.1f} dB{'  <<< BISS' if hit else ''}")
+                    gate_txt = "" if hit or m.last_score < threshold else "  (Score ok, aber Pegel unter dem Tor)"
+                    print(f"score {m.last_score:5.2f}  pegel {fr.level:6.1f} dB{'  <<< BISS' if hit else gate_txt}")
             if time.monotonic() - beat > 5:
                 print(f"... hoere zu (bester Score bisher {best:.2f})")
                 beat = time.monotonic()

@@ -17,7 +17,8 @@ fishing:
   # Biss-Erkennung nur per Ton. Empfohlen: aufgenommenes Splash-Muster
   use_pattern: true            # python -m clickbot record-splash
   pattern_file: sounds/splash.wav
-  pattern_threshold: 0.8
+  pattern_threshold: 0.75       # record-splash empfiehlt einen Wert
+  pattern_rel_db: 25           # Pegel-Tor relativ zum Muster; leiser Splash -> erhoehen
   pattern_fraction: 0.7
   # Alternative ohne Aufnahme (weniger genau): use_pattern: false und use_sound: true
   use_sound: false

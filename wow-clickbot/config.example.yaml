@@ -26,8 +26,8 @@ fishing:
   # use_motion: false                # nur Sound? dann auch use_template_loss: false
   use_pattern: false                 # true = aufgenommenen Splash wiedererkennen (README)
   # pattern_file: sounds/splash.wav  # erzeugt mit: python -m clickbot record-splash
-  # pattern_threshold: 0.8           # Korrelation; hoeher = strenger
-  # pattern_min_db: -45
+  # pattern_threshold: 0.75          # Korrelation; hoeher = strenger
+  # pattern_rel_db: 25               # Pegel-Tor relativ zum Muster; leiser Splash -> erhoehen
   # pattern_fraction: 0.7            # kleiner = schnellere Reaktion
   loot_button: right                 # Rechtsklick auf Bobber
   loot_shift: false                  # true = Shift+Rechtsklick (Auto-Loot erzwingen)

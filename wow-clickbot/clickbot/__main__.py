@@ -66,18 +66,20 @@ def main(argv=None) -> int:
         from .audio import record_splash
         f = cfg.fishing
         record_splash(f.audio_device, tuple(f.sound_band), a.out or f.pattern_file, a.seconds, a.skip,
-                      a.pre, a.length, f.audio_samplerate)
+                      a.pre, a.length, f.audio_samplerate, pattern_band=tuple(f.pattern_band),
+                      n_bands=f.pattern_bands, fraction=f.pattern_fraction)
     elif a.cmd == "pattern-test":
-        from .audio import SplashPattern, pattern_meter, scan_wav
+        from .audio import SplashPattern, diagnose_wav, pattern_meter
         f = cfg.fishing
         pat = SplashPattern.from_wav(f.pattern_file, f.audio_samplerate, band=tuple(f.pattern_band),
-                                     n_bands=f.pattern_bands, fraction=f.pattern_fraction)
+                                     n_bands=f.pattern_bands, fraction=f.pattern_fraction,
+                                     level_band=tuple(f.sound_band))
         if a.wav:
-            hits = scan_wav(a.wav, pat, tuple(f.sound_band), f.pattern_threshold, f.pattern_min_db)
-            print(f"{len(hits)} Treffer:", *[f"{t:.1f}s (Score {sc:.2f})" for t, sc in hits])
+            print(*diagnose_wav(a.wav, pat, tuple(f.sound_band), f.pattern_threshold, f.pattern_min_db,
+                                f.pattern_rel_db), sep="\n")
         else:
             pattern_meter(f.audio_device, tuple(f.sound_band), pat, f.pattern_threshold,
-                          f.pattern_min_db, a.seconds, f.audio_samplerate)
+                          f.pattern_min_db, a.seconds, f.audio_samplerate, f.pattern_rel_db)
     elif a.cmd == "crop":
         from .tools import crop
         crop(a.src, a.out)
@@ -106,7 +108,8 @@ def main(argv=None) -> int:
                     return 2
                 pattern = SplashPattern.from_wav(f.pattern_file, f.audio_samplerate,
                                                  band=tuple(f.pattern_band), n_bands=f.pattern_bands,
-                                                 fraction=f.pattern_fraction)
+                                                 fraction=f.pattern_fraction,
+                                                 level_band=tuple(f.sound_band))
                 print(f"[bot] Splash-Muster geladen ({pattern.frames} Bloecke)")
             audio = make_loopback_monitor(f.audio_device, tuple(f.sound_band),
                                           pattern.edges if pattern else None, f.audio_samplerate)
