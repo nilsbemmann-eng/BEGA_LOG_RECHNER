@@ -9,6 +9,7 @@ Maus/Tastatur bedienen.
 - `fishing.py` – Angel-Bot (werfen → Bobber finden → Biss erkennen → Rechtsklick)
 - `clicker.py` – generischer Klicker: „wenn Bild X sichtbar, klicke darauf“
 - `audio.py` – Loopback-Aufnahme + Splash-Erkennung (Pegelanstieg im Frequenzband)
+- `sounds/` – aufgenommenes Splash-Muster (`splash.wav`)
 - `humanize.py` – Zufallsverzögerungen, geschwungene Mausbahnen, Klick-Jitter
 
 > **Hinweis:** Auch ohne Injection verbieten die meisten Server Botting in den Regeln.
@@ -76,6 +77,40 @@ Einrichten:
    Schwelle und markiert `<<< BISS`. Kommt beim echten Biss keine Markierung, `sound_rise_db`
    senken (z. B. 6) oder `sound_band` anpassen. Löst es ohne Biss aus, `sound_rise_db` oder
    `sound_min_db` erhöhen.
+
+### Splash-Muster (am robustesten)
+
+Statt nur „irgendwas wird laut“ erkennt der Bot **deinen eigenen aufgenommenen Splash** wieder.
+Aus der Aufnahme wird ein Spektrogramm (Pegel je Frequenzband über die Zeit) gebildet. Live wird
+das jeweils letzte Fenster per Korrelation damit verglichen. Das ist lautstärkeunabhängig und
+berücksichtigt Klangfarbe *und* zeitlichen Verlauf, daher lösen Musik, Stimmen, Kampfgeräusche
+oder Dauerrauschen nicht aus (im Test: Treffer 0,86–0,99, andere Geräusche ≤ 0,47).
+
+1. Soundeffekte laut, Musik/Ambiente aus, andere Programme stumm.
+2. Muster aufnehmen. Der Befehl startet nach 3 s, dann sofort die Angel auswerfen und auf den
+   Biss warten, **nicht** looten:
+   ```bash
+   python -m clickbot record-splash --seconds 30
+   ```
+   Der Wurf-Platscher in den ersten 6 s (`--skip`) wird ignoriert. Danach schneidet das Tool das
+   lauteste Ereignis aus, speichert es als `sounds/splash.wav` (siehe `pattern_file`) und die
+   komplette Aufnahme als `sounds/splash.raw.wav`. Kommt die Warnung „hebt sich kaum ab“, noch
+   einmal leiser Umgebung aufnehmen.
+3. Gegen die Rohaufnahme prüfen (kein Spiel nötig) – der Biss muss als Treffer erscheinen:
+   ```bash
+   python -m clickbot pattern-test --wav sounds/splash.raw.wav
+   ```
+4. Live einstellen: Wurf machen, der Befehl zeigt Scores, `<<< BISS` = würde auslösen:
+   ```bash
+   python -m clickbot pattern-test
+   ```
+5. In der Config `use_pattern: true` setzen. Muster, Sound-Schwelle und Bildänderung wirken per ODER;
+   für „nur Muster“ `use_motion`, `use_template_loss` und `use_sound` auf `false`.
+
+Einstellungen: `pattern_threshold` (Standard 0.8; Fehlklicks → höher, verpasste Bisse → niedriger),
+`pattern_min_db` (Mindestlautstärke), `pattern_fraction` (0.7 = Bot reagiert schon, wenn die ersten
+70 % des Musters gehört wurden; kleiner = schneller, aber weniger sicher). Das Muster ist in WoW
+meist immer dasselbe Sample, deshalb funktioniert es ohne Anpassung auch bei wechselnder Lautstärke.
 
 ## Generischer Klicker
 

@@ -35,6 +35,17 @@ def main(argv=None) -> int:
     m = sub.add_parser("audio-test", help="Live-Pegelanzeige zum Einstellen der Sound-Erkennung")
     m.add_argument("--seconds", type=float, default=60)
 
+    rs = sub.add_parser("record-splash", help="Splash-Muster aufnehmen (Loopback) und ausschneiden")
+    rs.add_argument("-o", "--out", default=None, help="Ziel-WAV (Standard: pattern_file der Config)")
+    rs.add_argument("--seconds", type=float, default=30)
+    rs.add_argument("--skip", type=float, default=6, help="erste Sekunden ignorieren (Wurf-Platscher)")
+    rs.add_argument("--pre", type=float, default=0.05, help="Vorlauf vor dem Onset (s)")
+    rs.add_argument("--length", type=float, default=0.5, help="Laenge nach dem Onset (s)")
+
+    pt = sub.add_parser("pattern-test", help="Muster live (oder gegen eine WAV) testen")
+    pt.add_argument("--wav", help="statt Live-Loopback eine Aufnahme (z.B. *.raw.wav) pruefen")
+    pt.add_argument("--seconds", type=float, default=60)
+
     a = p.parse_args(argv)
     cfg = load_config(a.config)
 
@@ -50,6 +61,22 @@ def main(argv=None) -> int:
         f = cfg.fishing
         live_meter(f.audio_device, tuple(f.sound_band), f.sound_rise_db, f.sound_min_db,
                    a.seconds, f.sound_frames)
+    elif a.cmd == "record-splash":
+        from .audio import record_splash
+        f = cfg.fishing
+        record_splash(f.audio_device, tuple(f.sound_band), a.out or f.pattern_file, a.seconds, a.skip,
+                      a.pre, a.length, f.audio_samplerate)
+    elif a.cmd == "pattern-test":
+        from .audio import SplashPattern, pattern_meter, scan_wav
+        f = cfg.fishing
+        pat = SplashPattern.from_wav(f.pattern_file, f.audio_samplerate, band=tuple(f.pattern_band),
+                                     n_bands=f.pattern_bands, fraction=f.pattern_fraction)
+        if a.wav:
+            hits = scan_wav(a.wav, pat, tuple(f.sound_band), f.pattern_threshold, f.pattern_min_db)
+            print(f"{len(hits)} Treffer:", *[f"{t:.1f}s (Score {sc:.2f})" for t, sc in hits])
+        else:
+            pattern_meter(f.audio_device, tuple(f.sound_band), pat, f.pattern_threshold,
+                          f.pattern_min_db, a.seconds, f.audio_samplerate)
     elif a.cmd == "crop":
         from .tools import crop
         crop(a.src, a.out)
@@ -67,17 +94,25 @@ def main(argv=None) -> int:
         install_hotkeys(ctrl, cfg.general.pause_key, cfg.general.stop_key)
         screen = make_screen(cfg)
         mouse = PyAutoGuiInput(cfg.general.backend, cfg.general.humanlike_moves)
-        audio = None
-        if cfg.mode == "fishing" and cfg.fishing.use_sound:
-            from .audio import make_loopback_monitor
-            audio = make_loopback_monitor(cfg.fishing.audio_device, tuple(cfg.fishing.sound_band))
+        audio = pattern = None
+        f = cfg.fishing
+        if cfg.mode == "fishing" and (f.use_sound or f.use_pattern):
+            from .audio import SplashPattern, make_loopback_monitor
+            if f.use_pattern:
+                pattern = SplashPattern.from_wav(f.pattern_file, f.audio_samplerate,
+                                                 band=tuple(f.pattern_band), n_bands=f.pattern_bands,
+                                                 fraction=f.pattern_fraction)
+                print(f"[bot] Splash-Muster geladen ({pattern.frames} Bloecke)")
+            audio = make_loopback_monitor(f.audio_device, tuple(f.sound_band),
+                                          pattern.edges if pattern else None, f.audio_samplerate)
             audio.start()
             print("[bot] Sound-Erkennung aktiv")
         print(f"Start in {a.delay:.0f}s (Modus: {cfg.mode}) - wechsle ins Spiel!")
         time.sleep(a.delay)
         try:
             if cfg.mode == "fishing":
-                print(FishingBot(cfg.fishing, cfg.general, screen, mouse, ctrl, audio=audio).run())
+                print(FishingBot(cfg.fishing, cfg.general, screen, mouse, ctrl, audio=audio,
+                                 pattern=pattern).run())
             elif cfg.mode == "clicker":
                 print("Klicks:", run_clicker(cfg.clicker, cfg.general, screen, mouse, ctrl))
             else:

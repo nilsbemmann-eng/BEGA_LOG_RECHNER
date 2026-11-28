@@ -66,6 +66,15 @@ class Fishing:
     sound_rise_db: float = 10.0           # dB ueber Grundpegel
     sound_min_db: float = -50.0           # absolute Mindestlautstaerke (dBFS)
     sound_frames: int = 2                 # Bloecke (~21 ms) in Folge
+    audio_samplerate: int = 48000
+    # Mustererkennung: aufgenommenen Splash wiedererkennen (siehe `record-splash`)
+    use_pattern: bool = False
+    pattern_file: str = "sounds/splash.wav"
+    pattern_threshold: float = 0.8        # Korrelation 0..1; hoeher = strenger
+    pattern_min_db: float = -45.0         # Fenster muss mind. so laut sein
+    pattern_band: list[float] = field(default_factory=lambda: [300.0, 10000.0])
+    pattern_bands: int = 20
+    pattern_fraction: float = 0.7         # nur den Anfang des Musters nutzen = schnellere Reaktion
     # Looten
     loot_button: str = "right"
     loot_shift: bool = False
@@ -107,6 +116,9 @@ def load_config(path: str | Path) -> Config:
     fp = Path(cfg.fishing.bobber_template)
     if not fp.is_absolute():
         cfg.fishing.bobber_template = str((base / fp).resolve())
+    pf = Path(cfg.fishing.pattern_file)
+    if not pf.is_absolute():
+        cfg.fishing.pattern_file = str((base / pf).resolve())
     for t in cfg.clicker.targets:
         tp = Path(t.template)
         if not tp.is_absolute():

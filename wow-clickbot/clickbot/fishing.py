@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from . import humanize
-from .audio import SoundBiteDetector
+from .audio import AudioFrame, SoundBiteDetector, SplashMatcher, SplashPattern
 from .config import Fishing, General
 from .hotkeys import Control
 from .inputs import Mouse
@@ -65,14 +65,22 @@ class FishingBot:
     def __init__(self, cfg: Fishing, gen: General, screen: Screen, mouse: Mouse, ctrl: Control,
                  log: Callable[[str], None] = print,
                  sleep: Callable[[float, Optional[Callable[[], bool]]], None] = humanize.sleep,
-                 audio=None):
+                 audio=None, pattern: Optional[SplashPattern] = None):
         self.cfg, self.gen, self.screen, self.mouse, self.ctrl = cfg, gen, screen, mouse, ctrl
         self.audio = audio  # Objekt mit clear() und drain() -> list[float] (dB-Pegel)
-        if cfg.use_sound and audio is None:
-            log("[fishing] use_sound=true, aber keine Audioquelle - Sound wird ignoriert")
+        self.pattern = pattern
+        if (cfg.use_sound or cfg.use_pattern) and audio is None:
+            log("[fishing] use_sound/use_pattern=true, aber keine Audioquelle - Sound wird ignoriert")
+        elif cfg.use_pattern and pattern is None:
+            log("[fishing] use_pattern=true, aber kein Muster geladen - Muster wird ignoriert")
         self.log, self._sleep = log, sleep
         self.template = load_template(cfg.bobber_template)
         self.stats = {"casts": 0, "bites": 0, "no_bobber": 0, "timeouts": 0}
+
+    def _audio_frames(self) -> list[AudioFrame]:
+        if hasattr(self.audio, "drain_frames"):
+            return self.audio.drain_frames()
+        return [AudioFrame(l) for l in self.audio.drain()]
 
     def _wait(self, seconds: float) -> None:
         self._sleep(seconds, lambda: self.ctrl.stopped)
@@ -106,19 +114,25 @@ class FishingBot:
         box = (cx - m.w // 2 - pad, cy - m.h // 2 - pad, m.w + 2 * pad, m.h + 2 * pad)
         self._wait(c.settle_time)
         det = BiteDetector(c.motion_factor, c.motion_min_delta, c.motion_frames)
-        snd = None
-        if c.use_sound and self.audio is not None:
+        snd = pat = None
+        if self.audio is not None and (c.use_sound or (c.use_pattern and self.pattern)):
             self.audio.clear()  # Wurf-Platscher und Alt-Pegel verwerfen
-            snd = SoundBiteDetector(c.sound_rise_db, c.sound_min_db, c.sound_frames)
+            if c.use_sound:
+                snd = SoundBiteDetector(c.sound_rise_db, c.sound_min_db, c.sound_frames)
+            if c.use_pattern and self.pattern:
+                pat = SplashMatcher(self.pattern, c.pattern_threshold, c.pattern_min_db)
         lost = 0
         end = time.monotonic() + c.bite_timeout
         while time.monotonic() < end and not self.ctrl.stopped:
             self.ctrl.wait_if_paused()
-            if snd is not None:
-                for lvl in self.audio.drain():
-                    if snd.update(lvl):
+            if snd is not None or pat is not None:
+                for fr in self._audio_frames():
+                    if snd is not None and snd.update(fr.level):
                         self.log(f"[fishing] Biss (Sound {snd.last_level:.1f} dB > "
                                  f"{snd.threshold_db:.1f} dB)")
+                        return cx, cy
+                    if pat is not None and fr.feat is not None and pat.update(fr.level, fr.feat):
+                        self.log(f"[fishing] Biss (Splash-Muster, Score {pat.last_score:.2f})")
                         return cx, cy
             frame = self.screen.grab(box)
             if c.use_motion and det.update(frame):
