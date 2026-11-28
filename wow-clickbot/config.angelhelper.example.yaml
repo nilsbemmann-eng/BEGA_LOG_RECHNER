@@ -1,0 +1,32 @@
+# Fuer Angelhelper: Leertaste wirft aus UND holt ein. Kein Bobber-Bild, nur Ton.
+# Kopieren nach config.yaml. Ablauf: Muster aufnehmen (README, "Splash-Muster"), dann starten.
+mode: fishing
+
+general:
+  backend: pyautogui     # bei Problemen: pydirectinput
+  pause_key: "<f9>"
+  stop_key: "<f10>"
+  # max_minutes: 120
+
+fishing:
+  track_bobber: false          # kein Bobber suchen, kein Screenshot noetig
+  cast_key: "space"            # Auswurf
+  loot_action: key             # Einholen per Taste statt Rechtsklick
+  loot_key: "space"
+
+  # Biss-Erkennung nur per Ton. Empfohlen: aufgenommenes Splash-Muster
+  use_pattern: true            # python -m clickbot record-splash
+  pattern_file: sounds/splash.wav
+  pattern_threshold: 0.8
+  pattern_fraction: 0.7
+  # Alternative ohne Aufnahme (weniger genau): use_pattern: false und use_sound: true
+  use_sound: false
+  sound_rise_db: 10
+
+  bite_timeout: 25             # nach so vielen Sekunden ohne Biss neu auswerfen
+  cast_wait: [2.0, 3.0]        # Pause nach dem Auswurf
+  loot_react: [0.25, 0.6]      # Reaktionszeit nach dem Biss
+  loot_wait: [1.0, 1.8]        # Pause nach dem Einholen (Loot-Fenster/Helfer fertig)
+  max_casts: 500
+  rest_every: [40, 80]
+  rest_for: [5, 20]

@@ -44,6 +44,7 @@ class Clicker:
 class Fishing:
     cast_key: str = "1"
     bobber_template: str = "templates/bobber.png"
+    track_bobber: bool = True             # false = kein Bobber-Bild, Biss nur per Sound/Muster
     threshold: float = 0.65
     search_region: Optional[list[int]] = None
     cast_wait: list[float] = field(default_factory=lambda: [2.0, 3.0])
@@ -75,7 +76,9 @@ class Fishing:
     pattern_band: list[float] = field(default_factory=lambda: [300.0, 10000.0])
     pattern_bands: int = 20
     pattern_fraction: float = 0.7         # nur den Anfang des Musters nutzen = schnellere Reaktion
-    # Looten
+    # Looten/Einholen
+    loot_action: str = "click"            # "click" = Rechtsklick auf Bobber, "key" = Taste (z.B. Angelhelper)
+    loot_key: str = "space"
     loot_button: str = "right"
     loot_shift: bool = False
     loot_react: list[float] = field(default_factory=lambda: [0.25, 0.6])

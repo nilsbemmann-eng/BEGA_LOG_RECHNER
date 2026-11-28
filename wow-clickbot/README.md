@@ -26,7 +26,28 @@ copy config.example.yaml config.yaml
 WoW im **Fenstermodus oder rahmenlosen Fenster** laufen lassen (Vollbild-exklusiv lässt sich
 oft nicht per mss abgreifen). UI-Skalierung und Auflösung nach dem Template-Erstellen nicht mehr ändern.
 
-## Einrichtung Angeln
+## Mit Angelhelper (Space = Auswerfen und Einholen), ohne Bobber-Suche
+
+Nutzt du ein Addon/Makro, bei dem **die Leertaste auswirft und einholt**, braucht der Bot weder
+Bobber-Bild noch Mausklicks. Er hört nur auf den Splash und drückt Space:
+
+```
+Space (auswerfen) → warten auf Splash (Ton) → Space (einholen) → kurze Pause → Space ...
+```
+
+1. Splash-Muster aufnehmen (Abschnitt „Splash-Muster“ unten): `python -m clickbot record-splash`
+2. `copy config.angelhelper.example.yaml config.yaml`
+3. `python -m clickbot pattern-test` (Wurf machen, `<<< BISS` muss beim echten Biss erscheinen)
+4. `python -m clickbot run` und innerhalb von 5 s ins Spiel wechseln.
+
+Die dafür nötigen Optionen: `track_bobber: false`, `cast_key: space`, `loot_action: key`,
+`loot_key: space` und `use_pattern: true` (oder `use_sound: true`). Der Bot prüft das beim Start
+und bricht mit einer klaren Meldung ab, wenn z. B. keine Biss-Erkennung aktiv ist.
+Wichtig: Der Helfer muss zwischen „Auswerfen“ und „Einholen“ selbst unterscheiden. Der Bot drückt
+nur Space. Zu frühes Space (Fehlauslösung) würde die Angel einholen, daher `pattern_threshold`
+lieber etwas streng halten. Läuft nach dem Einholen noch eine Looten-Animation, `loot_wait` erhöhen.
+
+## Einrichtung Angeln (klassisch mit Bobber-Bild und Rechtsklick)
 
 1. Im Spiel Angel auf Aktionsleiste Slot 1 legen (oder `cast_key` anpassen), Auto-Loot an.
 2. Wurf machen und Screenshot ziehen, solange der Bobber schwimmt:

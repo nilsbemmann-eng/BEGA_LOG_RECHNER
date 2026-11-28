@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from pathlib import Path
 
 from .config import load_config
 
@@ -99,6 +100,10 @@ def main(argv=None) -> int:
         if cfg.mode == "fishing" and (f.use_sound or f.use_pattern):
             from .audio import SplashPattern, make_loopback_monitor
             if f.use_pattern:
+                if not Path(f.pattern_file).exists():
+                    print(f"Muster fehlt: {f.pattern_file}\nErst aufnehmen: python -m clickbot record-splash",
+                          file=sys.stderr)
+                    return 2
                 pattern = SplashPattern.from_wav(f.pattern_file, f.audio_samplerate,
                                                  band=tuple(f.pattern_band), n_bands=f.pattern_bands,
                                                  fraction=f.pattern_fraction)
@@ -118,6 +123,9 @@ def main(argv=None) -> int:
             else:
                 print(f"Unbekannter mode: {cfg.mode}", file=sys.stderr)
                 return 2
+        except ValueError as e:      # unzulaessige Config-Kombination
+            print(f"Konfiguration: {e}", file=sys.stderr)
+            return 2
         except KeyboardInterrupt:
             pass
         finally:

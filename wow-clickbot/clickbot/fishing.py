@@ -74,7 +74,18 @@ class FishingBot:
         elif cfg.use_pattern and pattern is None:
             log("[fishing] use_pattern=true, aber kein Muster geladen - Muster wird ignoriert")
         self.log, self._sleep = log, sleep
-        self.template = load_template(cfg.bobber_template)
+        if cfg.loot_action not in ("click", "key"):
+            raise ValueError("loot_action muss 'click' oder 'key' sein")
+        if not cfg.track_bobber:
+            if cfg.loot_action == "click":
+                raise ValueError("track_bobber=false braucht loot_action: key (ohne Bobber-Position "
+                                 "gibt es nichts zum Anklicken)")
+            if not (cfg.use_sound or (cfg.use_pattern and pattern is not None)):
+                raise ValueError("track_bobber=false braucht use_sound oder use_pattern (mit Muster), "
+                                 "sonst gibt es keine Biss-Erkennung")
+            if audio is None:
+                raise ValueError("track_bobber=false braucht eine Audioquelle (Loopback)")
+        self.template = load_template(cfg.bobber_template) if cfg.track_bobber else None
         self.stats = {"casts": 0, "bites": 0, "no_bobber": 0, "timeouts": 0}
 
     def _audio_frames(self) -> list[AudioFrame]:
@@ -105,13 +116,17 @@ class FishingBot:
             self._wait(0.15)
         return None
 
-    def watch_for_bite(self, m: Match) -> Optional[tuple[int, int]]:
-        """Blockiert bis Biss/Timeout. Gibt (abs_x, abs_y) zum Klicken zurueck oder None."""
+    def watch_for_bite(self, m: Optional[Match]) -> Optional[tuple[int, int]]:
+        """Blockiert bis Biss/Timeout. Gibt (abs_x, abs_y) zum Klicken zurueck oder None.
+        Ohne Bobber (``m is None``) nur Sound/Muster; die Position ist dann (0, 0)."""
         c = self.cfg
-        ox, oy = self.screen.origin
-        cx, cy = ox + m.x, oy + m.y
-        pad = c.watch_padding
-        box = (cx - m.w // 2 - pad, cy - m.h // 2 - pad, m.w + 2 * pad, m.h + 2 * pad)
+        cx = cy = 0
+        box = None
+        if m is not None:
+            ox, oy = self.screen.origin
+            cx, cy = ox + m.x, oy + m.y
+            pad = c.watch_padding
+            box = (cx - m.w // 2 - pad, cy - m.h // 2 - pad, m.w + 2 * pad, m.h + 2 * pad)
         self._wait(c.settle_time)
         det = BiteDetector(c.motion_factor, c.motion_min_delta, c.motion_frames)
         snd = pat = None
@@ -134,6 +149,9 @@ class FishingBot:
                     if pat is not None and fr.feat is not None and pat.update(fr.level, fr.feat):
                         self.log(f"[fishing] Biss (Splash-Muster, Score {pat.last_score:.2f})")
                         return cx, cy
+            if box is None:  # nur Ton
+                self._wait(c.poll_interval)
+                continue
             frame = self.screen.grab(box)
             if c.use_motion and det.update(frame):
                 self.log(f"[fishing] Biss (Bewegung diff={det.last_diff:.1f} > {det.threshold:.1f})")
@@ -151,6 +169,10 @@ class FishingBot:
     def loot(self, x: int, y: int) -> None:
         c = self.cfg
         self._wait(humanize.rand(c.loot_react))
+        if c.loot_action == "key":
+            self.mouse.press(c.loot_key)
+            self._wait(humanize.rand(c.loot_wait))
+            return
         tx, ty = humanize.jitter_point(x, y, c.jitter)
         self.mouse.move_to(tx, ty, self.gen.humanlike_moves)
         self._wait(humanize.rand((0.05, 0.15)))
@@ -171,12 +193,14 @@ class FishingBot:
                 self.log("[fishing] max_minutes erreicht")
                 break
             self.cast()
-            m = self.find_bobber()
-            if not m:
-                self.stats["no_bobber"] += 1
-                self.log("[fishing] Bobber nicht gefunden - werfe neu")
-                continue
-            self.log(f"[fishing] Bobber @({m.x},{m.y}) score={m.score:.2f} scale={m.scale}")
+            m = None
+            if c.track_bobber:
+                m = self.find_bobber()
+                if not m:
+                    self.stats["no_bobber"] += 1
+                    self.log("[fishing] Bobber nicht gefunden - werfe neu")
+                    continue
+                self.log(f"[fishing] Bobber @({m.x},{m.y}) score={m.score:.2f} scale={m.scale}")
             pos = self.watch_for_bite(m)
             if pos is None:
                 if not self.ctrl.stopped:
