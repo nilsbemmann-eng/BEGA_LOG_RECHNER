@@ -15,7 +15,21 @@ Maus/Tastatur bedienen.
 > **Hinweis:** Auch ohne Injection verbieten die meisten Server Botting in den Regeln.
 > Nutzung auf eigene Verantwortung – prüfe die Regeln deines Servers.
 
-## Installation (Windows, Python 3.10+)
+## Schnellstart (Windows): Doppelklick
+
+Voraussetzung: Python 3.10+ (python.org, Haken bei „Add python.exe to PATH“).
+
+- **`start.bat`** doppelklicken: Menü (Bot starten, Muster aufnehmen/testen, Audio-Pegel). Beim
+  ersten Start legt es automatisch `.venv` an, installiert die Pakete und erstellt `config.yaml`
+  aus `config.angelhelper.example.yaml`.
+- **`bot-starten.bat`**: startet den Bot direkt. Fehlt das Splash-Muster, fragt das Skript, ob es
+  gleich aufgenommen werden soll.
+- Per PowerShell: `.\start.ps1`, `.\start.ps1 run`, `.\start.ps1 record`
+  (Aktionen: `menu`, `run`, `record`, `check`, `test`, `audio`, `install`).
+- Läuft WoW **als Administrator**, muss auch `start.bat` als Administrator laufen (sonst
+  blockiert Windows die simulierten Eingaben).
+
+## Installation von Hand (Windows, Python 3.10+)
 
 ```bash
 cd wow-clickbot

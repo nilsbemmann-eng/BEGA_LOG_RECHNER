@@ -6,3 +6,4 @@ templates/*.png
 !templates/.gitkeep
 .pytest_cache/
 sounds/*.raw.wav
+.venv/
